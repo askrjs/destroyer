@@ -1,6 +1,8 @@
 import { state } from "@askrjs/askr";
 import { action, ActionForm, type ActionValidationError } from "@askrjs/askr/actions";
 import { currentAuth } from "@askrjs/askr/router";
+import { webMcpSubmit, webMcpTool } from "@askrjs/askr/webmcp";
+import { schema } from "@askrjs/schema";
 import {
   Badge,
   Button,
@@ -14,19 +16,37 @@ import {
   Grid,
   Input,
   Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectPortal,
-  SelectTrigger,
-  SelectValue,
+  NativeSelect,
   Text,
 } from "@askrjs/themes/components";
 import { operatorSettingsData, updateProfileAction } from "./settings-model";
 
+const profileToolInput = schema.object({});
+const profileToolOutput = schema.object({
+  displayName: schema.string(),
+  profileVisibility: schema.enum(["workspace", "private"]),
+});
+
 export function ProfileSettings() {
   const principal = currentAuth().principal;
   const settings = operatorSettingsData(principal?.id ?? "anonymous");
+  const savedProfile = settings.data;
+  const version = () => String(settings.data?.version ?? 1);
+  webMcpTool({
+    name: "read_profile_settings",
+    description: "Read the signed-in operator's saved display name and profile visibility.",
+    input: profileToolInput,
+    output: profileToolOutput,
+    annotations: { readOnlyHint: true },
+    enabled: Boolean(principal && savedProfile),
+    execute() {
+      if (!savedProfile) throw new Error("Profile settings are unavailable.");
+      return {
+        displayName: savedProfile.displayName,
+        profileVisibility: savedProfile.profileVisibility,
+      };
+    },
+  });
   const update = action<
     {
       displayName: string;
@@ -35,18 +55,21 @@ export function ProfileSettings() {
     },
     { kind: "updated"; value: unknown } | { kind: "conflict" }
   >(updateProfileAction);
-  const initialError = update.state().error as ActionValidationError | undefined;
+  const error = update.state().error as ActionValidationError | undefined;
+  const validation = error?.kind === "invalid" ? error : undefined;
   const [displayName, setDisplayName] = state<string>(
-    initialError?.kind === "invalid" && typeof initialError.values.displayName === "string"
-      ? initialError.values.displayName
+    typeof validation?.values.displayName === "string"
+      ? validation.values.displayName
       : String(settings.data?.displayName ?? principal?.name ?? ""),
   );
+  const submittedVisibility = validation?.values.profileVisibility;
   const [visibility, setVisibility] = state<"workspace" | "private">(
-    settings.data?.profileVisibility ?? "workspace",
+    submittedVisibility === "workspace" || submittedVisibility === "private"
+      ? submittedVisibility
+      : (settings.data?.profileVisibility ?? "workspace"),
   );
   const mutationError = state("");
-  const fieldError = (update.state().error as ActionValidationError | undefined)?.fieldErrors
-    ?.displayName?.[0];
+  const fieldError = validation?.fieldErrors.displayName?.[0];
 
   return (
     <Card variant="raised">
@@ -60,37 +83,54 @@ export function ProfileSettings() {
       <CardContent>
         <ActionForm
           action={updateProfileAction}
-          onSubmit={(event: Event) => {
-            event.preventDefault();
+          toolname="edit_profile"
+          tooldescription="Prefill the signed-in operator's display name and visibility for review and save."
+          onSubmit={webMcpSubmit(() => {
             mutationError.set("");
-            void update
+            return update
               .submit({
                 displayName: displayName(),
                 profileVisibility: visibility(),
-                version: String(settings.data?.version ?? 1),
+                version: version(),
               })
               .then((result) => {
                 if (result.kind === "conflict") {
-                  mutationError.set("Settings changed in another session; reload and retry.");
+                  const message = "Settings changed in another session; reload and retry.";
+                  mutationError.set(message);
+                  return { kind: result.kind, message };
                 }
+                return { kind: result.kind };
               })
-              .catch((error: unknown) =>
-                mutationError.set(
-                  error instanceof Error ? error.message : "Profile update failed.",
-                ),
-              );
-          }}
+              .catch((error: unknown) => {
+                const invalid = error as ActionValidationError | undefined;
+                const displayNameError =
+                  invalid?.kind === "invalid" ? invalid.fieldErrors?.displayName?.[0] : undefined;
+                if (displayNameError) {
+                  return { kind: "invalid", fieldErrors: { displayName: displayNameError } };
+                }
+                const message = "Profile update failed.";
+                mutationError.set(error instanceof Error ? error.message : message);
+                return { kind: "error", message };
+              });
+          })}
         >
+          <input type="hidden" name="version" value={version} />
           <Grid columns={{ base: 1, md: 2 }} gap="md">
             <Field>
               <Label for="settings-name">Display name</Label>
               <Input
                 id="settings-name"
                 name="displayName"
+                aria-invalid={fieldError ? "true" : undefined}
+                aria-describedby={fieldError ? "settings-name-error" : undefined}
                 value={displayName()}
                 onInput={(event: Event) => setDisplayName((event.target as HTMLInputElement).value)}
               />
-              {fieldError ? <Text tone="danger">{fieldError}</Text> : null}
+              {fieldError ? (
+                <Text id="settings-name-error" tone="danger">
+                  {fieldError}
+                </Text>
+              ) : null}
             </Field>
             <Field>
               <Label for="settings-email">Email</Label>
@@ -102,23 +142,18 @@ export function ProfileSettings() {
             </Field>
             <Field>
               <Label for="settings-visibility">Profile visibility</Label>
-              <Select
+              <NativeSelect
+                id="settings-visibility"
                 name="profileVisibility"
                 value={visibility()}
-                onValueChange={(value) => {
+                onChange={(event: Event) => {
+                  const value = (event.currentTarget as HTMLSelectElement).value;
                   if (value === "workspace" || value === "private") setVisibility(value);
                 }}
               >
-                <SelectTrigger id="settings-visibility">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectPortal>
-                  <SelectContent>
-                    <SelectItem value="workspace">Workspace members</SelectItem>
-                    <SelectItem value="private">Private</SelectItem>
-                  </SelectContent>
-                </SelectPortal>
-              </Select>
+                <option value="workspace">Workspace members</option>
+                <option value="private">Private</option>
+              </NativeSelect>
             </Field>
           </Grid>
           {mutationError() ? (

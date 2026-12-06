@@ -171,20 +171,22 @@ test("S22 should preserve zero, one, and complete-history filter cardinalities a
   await filter.fill("no-event-can-match-this-value");
   await expect(page.getByRole("heading", { name: "No matching events" })).toBeVisible();
   await page.getByRole("button", { name: "Clear filter" }).click();
+  const load = page.getByRole("button", { name: "Load older events", exact: true });
+  const complete = page.getByText("All matching history loaded.", { exact: true });
   for (let pageNumber = 0; pageNumber < 5; pageNumber += 1) {
-    const load = page.getByRole("button", { name: "Load older events" });
-    if ((await load.count()) === 0) break;
+    await expect(load.or(complete)).toBeVisible();
+    if (await complete.isVisible()) break;
+    const loaded = page.waitForResponse((response) => {
+      const endpoint = new URL(response.url());
+      return endpoint.pathname === "/api/operations/logs" && endpoint.searchParams.has("cursor");
+    });
     await load.click();
-    await expect
-      .poll(async () => {
-        return (await load.count()) > 0 || (await page.getByRole("status").count()) > 0;
-      })
-      .toBe(true);
+    expect((await loaded).ok()).toBe(true);
   }
   const eventCount = page
     .getByText("Events", { exact: true })
     .locator('xpath=ancestor::*[@data-slot="card"]')
     .locator('[data-slot="stat-value"]');
   await expect.poll(async () => Number(await eventCount.textContent())).toBeGreaterThanOrEqual(420);
-  await expect(page.getByText("All matching history loaded.", { exact: true })).toBeVisible();
+  await expect(complete).toBeVisible();
 });

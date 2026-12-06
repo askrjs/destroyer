@@ -1,3 +1,4 @@
+import { state } from "@askrjs/askr";
 import { Link, currentAuth, currentRoute, navigate } from "@askrjs/askr/router";
 import {
   BoxIcon,
@@ -42,6 +43,7 @@ import { ThemeScope, ThemeToggle } from "@askrjs/themes/theme";
 import { OverlayHost } from "@askrjs/ui";
 
 function ProfileMenu() {
+  const [open, setOpen] = state(false);
   const principal = currentAuth().principal;
   const name = typeof principal?.name === "string" ? principal.name : "Operator";
   const email = typeof principal?.email === "string" ? principal.email : "";
@@ -52,11 +54,16 @@ function ProfileMenu() {
     .slice(0, 2)
     .toUpperCase();
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger aria-label="Open profile menu" variant="ghost" size="icon">
+    <DropdownMenu id="header-profile-menu" open={open()} onOpenChange={setOpen}>
+      <DropdownMenuTrigger
+        aria-label="Open profile menu"
+        aria-controls={open() ? "header-profile-menu-content" : null}
+        variant="ghost"
+        size="icon"
+      >
         <CircleUserRoundIcon size={18} aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={8}>
+      <DropdownMenuContent id="header-profile-menu-content" align="end" sideOffset={8}>
         <DropdownMenuLabel data-variant="account">
           <Avatar>
             <AvatarFallback>{initials}</AvatarFallback>
